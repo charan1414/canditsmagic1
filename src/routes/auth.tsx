@@ -54,9 +54,9 @@ function AuthPage() {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) { setOtpStep(false); throw error; }
         await supabase.auth.signOut();
-        const { error: otpErr } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+        const { error: otpErr } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: `${window.location.origin}/account` } });
         if (otpErr) { setOtpStep(false); throw otpErr; }
-        toast.success("Password OK. We emailed you a login code.");
+        toast.success("Password OK. Check your email to finish signing in.");
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -78,7 +78,7 @@ function AuthPage() {
   };
 
   const resend = async () => {
-    const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: `${window.location.origin}/account` } });
     if (error) toast.error(error.message);
     else toast.success("New code sent");
   };
@@ -117,7 +117,7 @@ function AuthPage() {
 
           {otpStep ? (
             <form onSubmit={verifyCode} className="space-y-4">
-              <p className="text-xs text-muted-foreground">Enter the code we emailed to <span className="text-cream">{email}</span>.</p>
+              <p className="text-xs text-muted-foreground">We emailed a sign-in link to <span className="text-cream">{email}</span>. Open the email and click the button to finish signing in. If the email shows a 6-digit code instead, enter it below.</p>
               <Field label="Login code" value={code} onChange={setCode} required minLength={6} />
               <button type="submit" disabled={loading || code.trim().length < 6} className="btn-gold btn-gold-hover w-full rounded-full py-3 text-sm font-semibold disabled:opacity-60">
                 {loading ? "Please wait…" : "Verify & sign in"}
