@@ -2,7 +2,6 @@ import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Mail, Sparkles } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
 import { useAuth } from "@/lib/auth-context";
 import { toast } from "sonner";
 
@@ -26,12 +25,14 @@ function AuthPage() {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
+  const [otpStep, setOtpStep] = useState(false);
+  const [code, setCode] = useState("");
   const user = useAuth((s) => s.user);
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (user) navigate({ to: "/account" });
-  }, [user, navigate]);
+    if (user && !otpStep) navigate({ to: "/account" });
+  }, [user, otpStep, navigate]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,10 +49,14 @@ function AuthPage() {
         if (error) throw error;
         toast.success("Welcome. Check your inbox to verify.");
       } else {
+        // Step 1: check the password, then require an emailed code before the session is kept.
+        setOtpStep(true);
         const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-        toast.success("Signed in");
-        navigate({ to: "/account" });
+        if (error) { setOtpStep(false); throw error; }
+        await supabase.auth.signOut();
+        const { error: otpErr } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+        if (otpErr) { setOtpStep(false); throw otpErr; }
+        toast.success("Password OK. We emailed you a login code.");
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -61,10 +66,21 @@ function AuthPage() {
     }
   };
 
-  const google = async () => {
-    const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
-    if (result.error) toast.error(result.error.message ?? "Google sign-in failed");
-    else if (!result.redirected) navigate({ to: "/account" });
+  const verifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    const { error } = await supabase.auth.verifyOtp({ email, token: code.trim(), type: "email" });
+    setLoading(false);
+    if (error) return toast.error(error.message);
+    setOtpStep(false);
+    toast.success("Signed in");
+    navigate({ to: "/account" });
+  };
+
+  const resend = async () => {
+    const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    if (error) toast.error(error.message);
+    else toast.success("New code sent");
   };
 
   return (
@@ -99,17 +115,19 @@ function AuthPage() {
             <button onClick={() => setMode("sign-up")} className={`flex-1 rounded-full py-2.5 text-sm font-medium transition-all ${mode === "sign-up" ? "bg-primary text-primary-foreground" : "text-cream/70"}`}>Create account</button>
           </div>
 
-          <button onClick={google} className="mb-6 flex w-full items-center justify-center gap-3 rounded-full border border-border bg-card/60 py-3 text-sm font-medium text-cream transition-colors hover:border-primary/50">
-            <svg className="h-4 w-4" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 10.2v3.8h5.4c-.24 1.3-1.72 3.8-5.4 3.8-3.25 0-5.9-2.7-5.9-6s2.65-6 5.9-6c1.85 0 3.1.79 3.8 1.47l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 6.86 2.4 2.7 6.6 2.7 12s4.16 9.6 9.3 9.6c5.36 0 8.9-3.76 8.9-9.05 0-.6-.06-1.07-.13-1.54H12z"/></svg>
-            Continue with Google
-          </button>
-
-          <PhoneOtp onDone={() => navigate({ to: "/account" })} />
-
-          <div className="mb-6 flex items-center gap-3 text-xs text-muted-foreground">
-            <span className="h-px flex-1 bg-border" /> or with email <span className="h-px flex-1 bg-border" />
-          </div>
-
+          {otpStep ? (
+            <form onSubmit={verifyCode} className="space-y-4">
+              <p className="text-xs text-muted-foreground">Enter the code we emailed to <span className="text-cream">{email}</span>.</p>
+              <Field label="Login code" value={code} onChange={setCode} required minLength={6} />
+              <button type="submit" disabled={loading || code.trim().length < 6} className="btn-gold btn-gold-hover w-full rounded-full py-3 text-sm font-semibold disabled:opacity-60">
+                {loading ? "Please wait…" : "Verify & sign in"}
+              </button>
+              <div className="flex justify-between text-[11px] text-muted-foreground">
+                <button type="button" onClick={resend} className="hover:text-primary">Resend code</button>
+                <button type="button" onClick={() => { setOtpStep(false); setCode(""); }} className="hover:text-primary">Back</button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={submit} className="space-y-4">
             {mode === "sign-up" && (
               <>
@@ -123,58 +141,13 @@ function AuthPage() {
               {loading ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create account"}
             </button>
           </form>
+          )}
 
           <p className="mt-6 text-center text-xs text-muted-foreground">
             By continuing you agree to our <Link to="/terms" className="text-primary hover:underline">Terms</Link> and <Link to="/privacy" className="text-primary hover:underline">Privacy Policy</Link>.
           </p>
         </div>
       </div>
-    </div>
-  );
-}
-
-function PhoneOtp({ onDone }: { onDone: () => void }) {
-  const [phone, setPhone] = useState("");
-  const [code, setCode] = useState("");
-  const [sent, setSent] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const full = `+91${phone.replace(/\D/g, "").slice(-10)}`;
-
-  const send = async () => {
-    if (phone.replace(/\D/g, "").length < 10) return toast.error("Enter a valid 10-digit mobile number");
-    setBusy(true);
-    const { error } = await supabase.auth.signInWithOtp({ phone: full });
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    setSent(true);
-    toast.success("OTP sent to your mobile");
-  };
-  const verify = async () => {
-    setBusy(true);
-    const { error } = await supabase.auth.verifyOtp({ phone: full, token: code.trim(), type: "sms" });
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    toast.success("Signed in");
-    onDone();
-  };
-
-  return (
-    <div className="mb-6 rounded-2xl border border-border bg-card/40 p-4">
-      <p className="mb-2 text-xs uppercase tracking-widest text-muted-foreground">Mobile number + OTP</p>
-      <div className="flex gap-2">
-        <span className="grid place-items-center rounded-xl border border-border px-3 text-sm text-cream/80">+91</span>
-        <input type="tel" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value)} disabled={sent} placeholder="98765 43210" maxLength={14}
-          className="w-full rounded-xl border border-border bg-input/50 px-3 py-2.5 text-sm text-cream focus:border-primary focus:outline-none" />
-        {!sent && <button onClick={send} disabled={busy} className="rounded-xl border border-primary/60 px-4 text-sm font-medium text-primary hover:bg-primary/10 disabled:opacity-50">{busy ? "…" : "Send OTP"}</button>}
-      </div>
-      {sent && (
-        <div className="mt-3 flex gap-2">
-          <input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit OTP" maxLength={6}
-            className="w-full rounded-xl border border-border bg-input/50 px-3 py-2.5 text-sm tracking-widest text-cream focus:border-primary focus:outline-none" />
-          <button onClick={verify} disabled={busy || code.length < 6} className="btn-gold rounded-xl px-4 text-sm font-semibold disabled:opacity-50">{busy ? "…" : "Verify"}</button>
-        </div>
-      )}
-      {sent && <button onClick={() => { setSent(false); setCode(""); }} className="mt-2 text-[11px] text-muted-foreground hover:text-primary">Change number / resend</button>}
     </div>
   );
 }
