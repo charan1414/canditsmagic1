@@ -1,7 +1,6 @@
 # Roadmap
 
 ## Current requests
-- [x] Restrict customer order inserts to placed/pending; three rejection tests passed and test checkout order CIM-F5DC1492 read back through tracking (marked DO NOT FULFIL).
 - [ ] Finish Search Console setup for the published site: verify the exact published origin, add a same-origin sitemap, and submit it if verification succeeds.
 - [ ] Remove the Cake Studio section and its customer-facing entry points from the project.
 
